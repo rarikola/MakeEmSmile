@@ -1,6 +1,7 @@
 package com.makeemsmile.app
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -51,11 +52,17 @@ import kotlin.math.max
 class MainActivity : ComponentActivity() {
 
     companion object {
+        private const val GRENADE = "💣"
         const val ROUND_MS = 60_000L
         const val BASELINE_MS = 3000L
-        const val CRACK_HOLD_MS = 400L
+        /** A real smile must last this long to count; longer while the player is talking. */
+        const val CRACK_HOLD_MS = 600L
+        const val CRACK_HOLD_TALKING_MS = 900L
         const val FEEDBACK_URL = "https://makeemsmile.app/feedback/"
         const val AFTER_MS = 1000L
+        const val GRENADES_PER_ROUND = 2
+        /** A crack within this long after a grenade counts as "after the grenade". */
+        const val GRENADE_CREDIT_MS = 20_000L
     }
 
     private enum class Screen { INTRO, BASELINE, PLAY, CRACKED, RESULTS }
@@ -72,6 +79,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var clock: TextView
     private lateinit var playerLabel: TextView
     private lateinit var pill: TextView
+    private lateinit var grenadeRow: View
+    private lateinit var grenadeButton: Button
+    private lateinit var grenades: Grenades
     private lateinit var message: TextView
     private lateinit var smileBar: SmileBarView
     private lateinit var emojiBar: EmojiBarView
@@ -107,7 +117,11 @@ class MainActivity : ComponentActivity() {
     private var nearMisses = 0
     private var armed = true
     private var findingFace = false
-    private val timeline = ArrayList<Reaction>()
+    /** Emojis in the order things happened: reactions as they changed, and 💣 for each grenade. */
+    private val timeline = ArrayList<String>()
+    private var lastReaction = Reaction.NOTHING
+    private var grenadesLeft = GRENADES_PER_ROUND
+    private val grenadeTimes = ArrayList<Long>()
     private var lastFrame: Bitmap? = null
     private var resultFrame: Bitmap? = null
     private var resultFrameBack = true
@@ -133,6 +147,11 @@ class MainActivity : ComponentActivity() {
         clock = findViewById(R.id.clock)
         playerLabel = findViewById(R.id.player_label)
         pill = findViewById(R.id.pill)
+        grenadeRow = findViewById(R.id.grenade_row)
+        grenadeButton = findViewById(R.id.grenade_button)
+        grenades = Grenades(this)
+        grenades.onFinished = { runOnUiThread { updateGrenadeButton() } }
+        grenadeButton.setOnClickListener { onGrenadeTapped() }
         message = findViewById(R.id.message)
         smileBar = findViewById(R.id.smile_bar)
         emojiBar = findViewById(R.id.emoji_bar)
@@ -189,6 +208,7 @@ class MainActivity : ComponentActivity() {
         }
 
         findViewById<View>(R.id.feedback_link).setOnClickListener { openFeedback() }
+        findViewById<View>(R.id.credits_link).setOnClickListener { showCredits() }
         findViewById<Button>(R.id.res_rematch).setOnClickListener { showIntro(clearName = false) }
         findViewById<Button>(R.id.res_next).setOnClickListener { showIntro(clearName = true) }
         findViewById<Button>(R.id.res_share).setOnClickListener { share() }
@@ -211,6 +231,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showIntro(clearName: Boolean) {
         handler.removeCallbacksAndMessages(null)
+        grenades.stop()
         screen = Screen.INTRO
         introJoke.text = Jokes.next(this, prefs)
         if (clearName) nameInput.setText("")
@@ -233,6 +254,11 @@ class MainActivity : ComponentActivity() {
         armed = true
         findingFace = false
         timeline.clear()
+        lastReaction = Reaction.NOTHING
+        grenadesLeft = GRENADES_PER_ROUND
+        grenadeTimes.clear()
+        grenades.stop()
+        grenadeRow.visibility = View.GONE
         lastFrame = null
         resultFrame = null
         detector.reset()
@@ -273,6 +299,8 @@ class MainActivity : ComponentActivity() {
 
         screen = Screen.PLAY
         lastTick = 0L
+        grenadeRow.visibility = if (grenades.available) View.VISIBLE else View.GONE
+        updateGrenadeButton()
         message.text = getString(R.string.go)
         handler.postDelayed({ if (screen == Screen.PLAY && !findingFace) message.visibility = View.GONE }, 1200L)
     }
@@ -322,7 +350,10 @@ class MainActivity : ComponentActivity() {
 
         elapsed += dt
         val r = detector.reaction
-        if (r != Reaction.NOTHING && (timeline.isEmpty() || timeline.last() != r)) timeline.add(r)
+        if (r != lastReaction) {
+            if (r != Reaction.NOTHING) timeline.add(r.emoji)
+            lastReaction = r
+        }
 
         // "almost!" while a slight smile shows; each new one (after going back to straight) is a near-miss.
         if (level >= ReactionDetector.SLIGHT && armed) {
@@ -342,7 +373,8 @@ class MainActivity : ComponentActivity() {
         // Cracked: a real smile (mouth AND eyes), held for a moment.
         if (level >= ReactionDetector.SMILE) {
             if (crackSince < 0) crackSince = now
-            if (now - crackSince >= CRACK_HOLD_MS) {
+            val hold = if (detector.talking) CRACK_HOLD_TALKING_MS else CRACK_HOLD_MS
+            if (now - crackSince >= hold) {
                 crack(frame)
                 return
             }
@@ -356,6 +388,7 @@ class MainActivity : ComponentActivity() {
 
     private fun crack(frame: Bitmap?) {
         screen = Screen.CRACKED
+        updateGrenadeButton()
         crackAt = elapsed
         resultFrame = frame ?: lastFrame
         resultFrameBack = backCamera
@@ -389,6 +422,7 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putLong("best_ms", lasted).putString("best_name", playerName).apply()
         }
 
+        // A grenade that's still going keeps playing into the results; it's a laugh, after all.
         roundGroup.visibility = View.GONE
         resultsGroup.visibility = View.VISIBLE
 
@@ -400,7 +434,7 @@ class MainActivity : ComponentActivity() {
             else -> getString(R.string.how_smile)
         }
         val misses = if (nearMisses > 0) "\n" + resources.getQuantityString(R.plurals.near_misses, nearMisses, nearMisses) else ""
-        resHow.text = how + misses
+        resHow.text = how + misses + grenadeLine(cracked)
 
         resImage.setImageBitmap(resultFrame?.let { oriented(it, resultFrameBack) })
 
@@ -415,11 +449,57 @@ class MainActivity : ComponentActivity() {
         fillBoard()
     }
 
-    /** 😐 then each reaction as it changed (long rounds are shortened in the middle), then the ending. */
+    /** 😐 then each reaction as it changed and each 💣 (long rounds are shortened in the middle), then the ending. */
     private fun buildTimeline(end: String): String {
-        val list = timeline.map { it.emoji }
+        val list = timeline.toList()
         val shown = if (list.size <= 9) list else list.take(4) + listOf("…") + list.takeLast(4)
         return (listOf(Reaction.NOTHING.emoji) + shown + listOf(end)).joinToString(" ")
+    }
+
+    /** "Cracked 3 seconds after the grenade 💣" / "Survived 2 grenades 💣. Stone cold." / nothing. */
+    private fun grenadeLine(cracked: Boolean): String {
+        if (grenadeTimes.isEmpty()) return ""
+        if (!cracked) {
+            return "\n" + resources.getQuantityString(R.plurals.res_survived_grenades, grenadeTimes.size, grenadeTimes.size)
+        }
+        val last = grenadeTimes.lastOrNull { it <= crackAt } ?: return ""
+        val after = crackAt - last
+        if (after > GRENADE_CREDIT_MS) return ""
+        val sec = (after / 1000).toInt()
+        return "\n" + if (sec < 1) getString(R.string.res_grenade_instant)
+        else resources.getQuantityString(R.plurals.res_after_grenade, sec, sec)
+    }
+
+    // ---------------------------------------------------------------- grenades
+
+    private fun onGrenadeTapped() {
+        if (screen != Screen.PLAY) return
+        if (grenades.isPlaying) {
+            grenades.stop()
+        } else if (grenadesLeft > 0 && grenades.play()) {
+            grenadesLeft--
+            grenadeTimes.add(elapsed)
+            timeline.add(GRENADE)
+        }
+        updateGrenadeButton()
+    }
+
+    private fun updateGrenadeButton() {
+        val playing = grenades.isPlaying
+        grenadeButton.text = when {
+            playing -> getString(R.string.grenade_stop)
+            grenadesLeft > 0 -> getString(R.string.grenade_throw, grenadesLeft)
+            else -> getString(R.string.grenade_none)
+        }
+        grenadeButton.isEnabled = screen == Screen.PLAY && (playing || grenadesLeft > 0)
+    }
+
+    private fun showCredits() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.app_name)
+            .setMessage(R.string.credits_text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun fillBoard() {
@@ -543,8 +623,15 @@ class MainActivity : ComponentActivity() {
         return "%d:%02d".format(sec / 60, sec % 60)
     }
 
+    override fun onPause() {
+        super.onPause()
+        grenades.stop()
+        if (::grenadeButton.isInitialized) updateGrenadeButton()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        grenades.stop()
         handler.removeCallbacksAndMessages(null)
         soundPool?.release()
         soundPool = null

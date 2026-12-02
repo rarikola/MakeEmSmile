@@ -53,4 +53,22 @@
     <!-- Errors -->
     <string name="need_camera">MakeEmSmile needs the camera to see the player\'s face.</string>
     <string name="model_failed">Face tracking couldn\'t start: %1$s</string>
+    <!-- Grenades -->
+    <string name="grenade_prompt">Nothing\'s worked? Here, try a grenade 💣</string>
+    <string name="grenade_throw">💣 Throw it! (%1$d left)</string>
+    <string name="grenade_stop">■ Stop</string>
+    <string name="grenade_none">No grenades left</string>
+    <string name="res_grenade_instant">Cracked the moment the grenade hit 💣</string>
+    <plurals name="res_after_grenade">
+        <item quantity="one">Cracked %1$d second after the grenade 💣</item>
+        <item quantity="other">Cracked %1$d seconds after the grenade 💣</item>
+    </plurals>
+    <plurals name="res_survived_grenades">
+        <item quantity="one">Survived a grenade 💣</item>
+        <item quantity="other">Survived %1$d grenades 💣. Stone cold.</item>
+    </plurals>
+
+    <!-- Credits -->
+    <string name="credits_link">Credits</string>
+    <string name="credits_text">Made by Lasha Sadz\n\nThe app was made possible with the help of my friend and colleague, Claude the AI.\n\nFace tracking: Google MediaPipe (Apache License 2.0)\nSounds: Pixabay, Mixkit, ElevenLabs\n\nComments and feedback: makeemsmile.app</string>
 </resources>

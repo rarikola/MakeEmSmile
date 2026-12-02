@@ -45,9 +45,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    // MediaPipe memory-maps the model file, so it must stay uncompressed in the app.
+    // MediaPipe memory-maps the model file, and the grenade sounds are played straight from the app
+    // package, so both must stay uncompressed.
     androidResources {
-        noCompress += listOf("task")
+        noCompress += listOf("task", "ogg", "mp3", "m4a", "wav")
     }
 }
 

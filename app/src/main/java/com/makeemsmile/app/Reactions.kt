@@ -62,6 +62,17 @@ class ReactionDetector {
         /** Once a level is reached, it's kept until the face drops below 85% of the entry values. */
         private const val STAY = 0.85f
 
+        /**
+         * Talking: the jaw keeps moving up and down. Measured as how far the jaw travels per second
+         * over the last second. While talking, a smile must be clearly bigger to count, and
+         * slight smiles are ignored, because speech moves the lip corners all the time.
+         */
+        private const val TALK_WINDOW_MS = 1000L
+        private const val TALK_SPEED = 0.45f
+        private const val TALK_LINGER_MS = 600L
+        private const val TALK_SMILE_CORNERS = 0.45f
+        private const val TALK_SMILE_EYES = 0.25f
+
         private const val SMOOTHING = 0.35f
         private const val DEBOUNCE_MS = 250L
         private const val DROOP_MS = 800L
@@ -73,6 +84,15 @@ class ReactionDetector {
     private var candidate = Reaction.NOTHING
     private var candidateSince = 0L
     private var droopSince = -1L
+    private val jawTimes = LongArray(64)
+    private val jawValues = FloatArray(64)
+    private var jawCount = 0
+    private var jawHead = 0
+    private var talkUntil = 0L
+
+    /** True while the player seems to be talking (jaw moving up and down). */
+    var talking = false
+        private set
 
     /** BORING, SLIGHT, SMILE or LAUGH. */
     var level = BORING
@@ -96,6 +116,32 @@ class ReactionDetector {
         candidate = Reaction.NOTHING
         candidateSince = 0L
         droopSince = -1L
+        jawCount = 0
+        jawHead = 0
+        talkUntil = 0L
+        talking = false
+    }
+
+    /** Remembers raw jaw positions for the last second and decides whether the player is talking. */
+    private fun updateTalking(rawJaw: Float, now: Long) {
+        jawTimes[jawHead] = now
+        jawValues[jawHead] = rawJaw
+        jawHead = (jawHead + 1) % jawTimes.size
+        if (jawCount < jawTimes.size) jawCount++
+
+        var travel = 0f
+        var oldest = now
+        var prev = Float.NaN
+        // Walk from oldest to newest within the window.
+        for (n in jawCount downTo 1) {
+            val i = ((jawHead - n) % jawTimes.size + jawTimes.size) % jawTimes.size
+            if (now - jawTimes[i] > TALK_WINDOW_MS) continue
+            if (!prev.isNaN()) travel += abs(jawValues[i] - prev) else oldest = jawTimes[i]
+            prev = jawValues[i]
+        }
+        val seconds = max(0.25f, (now - oldest) / 1000f)
+        if (travel / seconds >= TALK_SPEED) talkUntil = now + TALK_LINGER_MS
+        talking = now < talkUntil
     }
 
     private fun d(name: String): Float {
@@ -116,6 +162,8 @@ class ReactionDetector {
             for (k in s.indices) s[k] += SMOOTHING * (face[k] - s[k])
         }
 
+        Shapes.INDEX["jawOpen"]?.let { updateTalking(face[it], now) }
+
         // ---- Smile ----
         val stretch = both("mouthStretch")
         val corners = both("mouthSmile") - 0.5f * max(0f, stretch - 0.2f)
@@ -124,8 +172,10 @@ class ReactionDetector {
 
         // Hysteresis: entering a level needs the full values, staying needs 85% of them.
         fun at(lvl: Int) = if (level >= lvl) STAY else 1f
-        val slight = corners >= SLIGHT_CORNERS * at(SLIGHT)
-        val real = corners >= SMILE_CORNERS * at(SMILE) && eyes >= SMILE_EYES * at(SMILE)
+        val needCorners = if (talking) TALK_SMILE_CORNERS else SMILE_CORNERS
+        val needEyes = if (talking) TALK_SMILE_EYES else SMILE_EYES
+        val slight = !talking && corners >= SLIGHT_CORNERS * at(SLIGHT)
+        val real = corners >= needCorners * at(SMILE) && eyes >= needEyes * at(SMILE)
         val laugh = real && corners >= LAUGH_CORNERS * at(LAUGH) && eyes >= LAUGH_EYES * at(LAUGH) && jaw >= LAUGH_JAW * at(LAUGH)
         level = when {
             laugh -> LAUGH

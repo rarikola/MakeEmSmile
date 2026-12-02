@@ -18,6 +18,16 @@ A party game for Android. A friend holds the phone, points the camera at the pla
    scoreboard. **Next player** passes the phone; **Rematch** keeps the same player; **Share**
    sends a result card.
 
+### 💣 Grenades
+
+During a round, the friend can throw up to **2 grenades**: "Nothing's worked? Here, try a grenade 💣".
+Each one plays a random hand-made sound combo (setup → punchline → laugh), never repeating within a
+session. Tap again to stop it. The results say whether the player cracked after a grenade, and 💣
+shows up in the emoji timeline.
+
+Combos live in `app/src/main/assets/grenades/` (`.ogg`, `.mp3`, `.m4a` or `.wav`). Add or remove
+files there; no code changes needed.
+
 Only the biggest face in view is tracked, so laughing bystanders don't count.
 On phones that can't draw the newest emojis, older look-alikes are used (🫤 → 😕, 🥱 → 😪 …).
 
